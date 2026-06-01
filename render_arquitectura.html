@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Render Arquitectónico — Atardecer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0a0a; overflow: hidden; font-family: 'Georgia', serif; }
+  #canvas-container { width: 100vw; height: 100vh; position: relative; }
+  canvas { display: block; }
+  #info {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255,220,160,0.7);
+    font-size: 12px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+  #title {
+    position: absolute;
+    top: 24px;
+    left: 32px;
+    color: rgba(255,220,160,0.85);
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    line-height: 1.8;
+    pointer-events: none;
+  }
+  #title strong { font-size: 14px; display: block; margin-bottom: 4px; letter-spacing: 3px; }
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <div id="title">
+    <strong>Axonometría Isométrica</strong>
+    Forma y Representación II<br>
+    Universidad de Palermo · 2025<br>
+    Mariani · Falak · Acevedo
+  </div>
+  <div id="info">Arrastrá para rotar · Scroll para zoom</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ─── SCENE SETUP ───────────────────────────────────────────────────────────
+const scene = new THREE.Scene();
+const W = window.innerWidth, H = window.innerHeight;
+const camera = new THREE.PerspectiveCamera(45, W/H, 0.1, 2000);
+camera.position.set(18, 14, 22);
+camera.lookAt(0, 4, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(W, H);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+renderer.outputEncoding = THREE.sRGBEncoding;
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+// ─── SKY GRADIENT ──────────────────────────────────────────────────────────
+const skyGeo = new THREE.SphereGeometry(400, 32, 32);
+const skyMat = new THREE.ShaderMaterial({
+  uniforms: {
+    topColor: { value: new THREE.Color(0x0d1b3e) },
+    midColor: { value: new THREE.Color(0xd4520a) },
+    botColor: { value: new THREE.Color(0xf5a623) },
+    horizon: { value: 0.25 }
+  },
+  vertexShader: `
+    varying float vY;
+    void main() {
+      vY = normalize(position).y;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 topColor, midColor, botColor;
+    uniform float horizon;
+    varying float vY;
+    void main() {
+      float t = smoothstep(-horizon, horizon, vY);
+      float t2 = smoothstep(horizon, 1.0, vY);
+      vec3 col = mix(botColor, midColor, t);
+      col = mix(col, topColor, t2);
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+  side: THREE.BackSide
+});
+scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+// ─── ATMOSPHERE FOG ────────────────────────────────────────────────────────
+scene.fog = new THREE.FogExp2(0xd4720a, 0.008);
+
+// ─── GROUND ────────────────────────────────────────────────────────────────
+// Procedural ground with subtle noise via vertex displacement
+const groundGeo = new THREE.PlaneGeometry(300, 300, 80, 80);
+const pos = groundGeo.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), z = pos.getZ(i);
+  const wave = Math.sin(x * 0.15) * 0.3 + Math.cos(z * 0.12) * 0.2
+             + Math.sin(x * 0.05 + z * 0.07) * 0.5;
+  pos.setY(i, wave * 0.4);
+}
+groundGeo.computeVertexNormals();
+
+const groundMat = new THREE.MeshStandardMaterial({
+  color: 0x2d5a1b,
+  roughness: 0.95,
+  metalness: 0.0,
+});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Dry grass patches (darker)
+const patchGeo = new THREE.PlaneGeometry(300, 300, 40, 40);
+const patchPos = patchGeo.attributes.position;
+for (let i = 0; i < patchPos.count; i++) {
+  const x = patchPos.getX(i), z = patchPos.getZ(i);
+  patchPos.setY(i, Math.sin(x * 0.08 + z * 0.06) * 0.15 + 0.05);
+}
+patchGeo.computeVertexNormals();
+const patchMat = new THREE.MeshStandardMaterial({ color: 0x4a7a28, roughness: 1, transparent: true, opacity: 0.6 });
+const patch = new THREE.Mesh(patchGeo, patchMat);
+patch.rotation.x = -Math.PI / 2;
+patch.receiveShadow = true;
+scene.add(patch);
+
+// ─── MATERIALS ─────────────────────────────────────────────────────────────
+function mat(color, roughness=0.6, metalness=0.0, emissive=0x000000) {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness, emissiveIntensity: 0.05,
+    emissive: new THREE.Color(emissive) });
+}
+
+const facadeMat  = mat(0xf0e8d8, 0.75); // warm concrete
+const darkMat    = mat(0xd4c8b0, 0.80);
+const glassMat   = new THREE.MeshStandardMaterial({
+  color: 0x88aacc, roughness: 0.05, metalness: 0.1,
+  transparent: true, opacity: 0.55,
+  emissive: new THREE.Color(0xf5a010), emissiveIntensity: 0.3
+});
+const frameMat   = mat(0xc8c0b0, 0.5, 0.2);
+const roofMat    = mat(0xe0d8c8, 0.8);
+const shadowMat  = new THREE.MeshStandardMaterial({ color: 0x1a3010, roughness: 1, transparent: true, opacity: 0.35 });
+
+// ─── BUILDING ──────────────────────────────────────────────────────────────
+const bldg = new THREE.Group();
+
+function box(w, h, d, m, x=0, y=0, z=0, cast=true, recv=true) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const mesh = new THREE.Mesh(g, m);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = cast;
+  mesh.receiveShadow = recv;
+  return mesh;
+}
+
+// Main body — 3 floors, ~9×9×9m
+const bodyW = 9, bodyD = 9, floorH = 3;
+const totalH = floorH * 3;
+
+// Solid mass
+bldg.add(box(bodyW, totalH, bodyD, facadeMat, 0, totalH/2, 0));
+
+// Shadow side tint (right face)
+const shadowFace = box(0.05, totalH, bodyD, darkMat, bodyW/2+0.01, totalH/2, 0, false);
+bldg.add(shadowFace);
+
+// ─── WINDOWS ───────────────────────────────────────────────────────────────
+function addWindow(side, col, row, floorOffset=0) {
+  // side: 'front'|'right'|'left'
+  const wW = 1.0, wH = 1.0, depth = 0.05, inset = 0.15;
+  const glassG = new THREE.BoxGeometry(wW, wH, depth);
+  const frameG = new THREE.BoxGeometry(wW + 0.15, wH + 0.15, depth*0.5);
+
+  const baseY = floorH * floorOffset + floorH/2 + (row - 1) * 1.5 - 0.3;
+
+  let wx, wy, wz, rx=0, ry=0, rz=0;
+
+  if (side === 'front') {
+    wx = (col - 1) * 2.2 - 2.2; wy = baseY; wz = bodyD/2 + depth/2;
+  } else if (side === 'right') {
+    wx = bodyW/2 + depth/2; wy = baseY; wz = (col - 1) * 2.2 - 2.2;
+    ry = Math.PI/2;
+  } else {
+    wx = -bodyW/2 - depth/2; wy = baseY; wz = (col - 1) * 2.2 - 2.2;
+    ry = -Math.PI/2;
+  }
+
+  const frameM = new THREE.Mesh(frameG, frameMat);
+  frameM.position.set(wx, wy, wz);
+  frameM.rotation.y = ry;
+  frameM.castShadow = true;
+  bldg.add(frameM);
+
+  const glassM = new THREE.Mesh(glassG, glassMat);
+  glassM.position.set(wx, wy, wz + (side === 'front' ? 0.01 : 0));
+  glassM.rotation.y = ry;
+  bldg.add(glassM);
+}
+
+// Front face windows (3 columns × 3 rows)
+[[1,1],[2,1],[3,1],[1,2],[2,2],[3,2],[1,3],[2,3],[3,3]].forEach(([c,r]) => {
+  addWindow('front', c, r);
+});
+// Right face
+[[1,1],[2,1],[3,1],[1,2],[2,2],[3,2],[1,3]].forEach(([c,r]) => {
+  addWindow('right', c, r);
+});
+
+// ─── ROOF TERRACE ──────────────────────────────────────────────────────────
+const roofY = totalH;
+bldg.add(box(bodyW, 0.2, bodyD, roofMat, 0, roofY + 0.1, 0));
+
+// Roof skylight opening
+const skylightFrame = box(2.5, 0.25, 2.5, frameMat, -1.5, roofY + 0.2, -1.5, false);
+bldg.add(skylightFrame);
+const skylight = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 2.2), glassMat);
+skylight.position.set(-1.5, roofY + 0.22, -1.5);
+bldg.add(skylight);
+
+// Pergola / roof structure — horizontal beams
+for (let i = 0; i < 8; i++) {
+  const beam = box(0.08, 0.06, bodyD - 0.2, frameMat,
+    -bodyW/2 + 0.5 + i * 1.1, roofY + 0.5, 0);
+  bldg.add(beam);
+}
+// Pergola longitudinal supports
+for (let j = 0; j < 2; j++) {
+  bldg.add(box(bodyW - 0.4, 0.06, 0.08, frameMat,
+    0, roofY + 0.5, -1.8 + j * 3.6));
+}
+
+// Parapet walls
+[[-bodyW/2+0.1,0],[ bodyW/2-0.1,0],[0,-bodyD/2+0.1],[0, bodyD/2-0.1]].forEach(([ox,oz], i) => {
+  const isX = i < 2;
+  const pw = isX ? 0.2 : bodyW : 0.2;
+  const pd = isX ? bodyD : 0.2;
+  bldg.add(box(isX ? 0.2 : bodyW, 0.6, isX ? bodyD : 0.2, roofMat,
+    ox, roofY + 0.5, oz));
+});
+
+// ─── GROUND SHADOW PROJECTION ──────────────────────────────────────────────
+// Soft shadow blob on ground
+const shadowGeo = new THREE.PlaneGeometry(12, 8);
+const shadowBlob = new THREE.Mesh(shadowGeo, shadowMat);
+shadowBlob.rotation.x = -Math.PI/2;
+shadowBlob.position.set(3, 0.02, 3);
+shadowBlob.receiveShadow = false;
+scene.add(shadowBlob);
+
+bldg.position.set(0, 0, 0);
+scene.add(bldg);
+
+// ─── TREES ─────────────────────────────────────────────────────────────────
+function tree(x, z, h=4, r=1.5) {
+  const trunk = box(0.2, h*0.4, 0.2, mat(0x3d2b10, 0.9), x, h*0.2, z);
+  trunk.castShadow = true;
+  scene.add(trunk);
+  const foliage = new THREE.Mesh(
+    new THREE.SphereGeometry(r, 8, 6),
+    mat(0x1a4a0a + Math.floor(Math.random()*0x102010), 0.95)
+  );
+  foliage.position.set(x, h*0.4 + r*0.7, z);
+  foliage.castShadow = true;
+  scene.add(foliage);
+  // Silhouette glow
+  const glow = new THREE.Mesh(
+    new THREE.SphereGeometry(r*1.05, 8, 6),
+    new THREE.MeshStandardMaterial({ color: 0xff6600, transparent: true, opacity: 0.08, emissive: 0xff4400, emissiveIntensity: 0.3 })
+  );
+  glow.position.copy(foliage.position);
+  scene.add(glow);
+}
+
+tree(-14, -8, 6, 2.2);
+tree(-12, 5,  5, 1.8);
+tree( 14, -6, 7, 2.5);
+tree( 16,  6, 5, 1.6);
+tree(-18,  0, 8, 2.8);
+tree( 18,  2, 6, 2.0);
+tree( 12, -14, 5, 1.7);
+tree( -8, -14, 6, 2.0);
+
+// ─── LIGHTING ──────────────────────────────────────────────────────────────
+// Sun — low angle sunset
+const sun = new THREE.DirectionalLight(0xff9944, 3.5);
+sun.position.set(-30, 8, -20);
+sun.castShadow = true;
+sun.shadow.mapSize.width  = 4096;
+sun.shadow.mapSize.height = 4096;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far  = 200;
+sun.shadow.camera.left = -25;
+sun.shadow.camera.right = 25;
+sun.shadow.camera.top = 25;
+sun.shadow.camera.bottom = -25;
+sun.shadow.bias = -0.001;
+sun.shadow.radius = 4;
+scene.add(sun);
+
+// Sky fill — cool blue from above
+const skyFill = new THREE.DirectionalLight(0x3355aa, 0.8);
+skyFill.position.set(0, 40, 0);
+scene.add(skyFill);
+
+// Horizon fill — warm orange glow from opposite sun
+const horizonFill = new THREE.DirectionalLight(0xff6600, 1.2);
+horizonFill.position.set(30, 2, 20);
+scene.add(horizonFill);
+
+// Ambient
+scene.add(new THREE.AmbientLight(0x301a08, 1.5));
+
+// Window glow lights (fake interior)
+const windowGlow1 = new THREE.PointLight(0xffd060, 1.5, 8);
+windowGlow1.position.set(0, 5, 5);
+scene.add(windowGlow1);
+
+const windowGlow2 = new THREE.PointLight(0xffa040, 1.0, 6);
+windowGlow2.position.set(5, 2, 5);
+scene.add(windowGlow2);
+
+// ─── SUN DISC ──────────────────────────────────────────────────────────────
+const sunDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(6, 16, 16),
+  new THREE.MeshBasicMaterial({ color: 0xffeebb })
+);
+sunDisc.position.set(-90, 18, -70);
+scene.add(sunDisc);
+
+// Sun halo
+const halo = new THREE.Mesh(
+  new THREE.SphereGeometry(10, 16, 16),
+  new THREE.MeshBasicMaterial({ color: 0xff8833, transparent: true, opacity: 0.15 })
+);
+halo.position.copy(sunDisc.position);
+scene.add(halo);
+
+// ─── ORBIT CONTROLS (manual) ───────────────────────────────────────────────
+let isDragging = false, prevX = 0, prevY = 0;
+let theta = 0.8, phi = 0.5, radius = 32;
+const target = new THREE.Vector3(0, 4, 0);
+
+function updateCamera() {
+  camera.position.set(
+    target.x + radius * Math.sin(phi) * Math.sin(theta),
+    target.y + radius * Math.cos(phi),
+    target.z + radius * Math.sin(phi) * Math.cos(theta)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+renderer.domElement.addEventListener('mousedown', e => { isDragging = true; prevX = e.clientX; prevY = e.clientY; });
+renderer.domElement.addEventListener('mouseup', () => isDragging = false);
+renderer.domElement.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  theta -= (e.clientX - prevX) * 0.008;
+  phi = Math.max(0.1, Math.min(Math.PI/2 - 0.05, phi + (e.clientY - prevY) * 0.005));
+  prevX = e.clientX; prevY = e.clientY;
+  updateCamera();
+});
+renderer.domElement.addEventListener('wheel', e => {
+  radius = Math.max(10, Math.min(80, radius + e.deltaY * 0.04));
+  updateCamera();
+});
+// Touch support
+let lastTouch = null;
+renderer.domElement.addEventListener('touchstart', e => { lastTouch = e.touches[0]; });
+renderer.domElement.addEventListener('touchmove', e => {
+  if (!lastTouch) return;
+  theta -= (e.touches[0].clientX - lastTouch.clientX) * 0.008;
+  phi = Math.max(0.1, Math.min(Math.PI/2 - 0.05, phi + (e.touches[0].clientY - lastTouch.clientY) * 0.005));
+  lastTouch = e.touches[0];
+  updateCamera();
+});
+
+// ─── ANIMATION ─────────────────────────────────────────────────────────────
+let t = 0;
+function animate() {
+  requestAnimationFrame(animate);
+  t += 0.01;
+  // Subtle window light flicker
+  windowGlow1.intensity = 1.5 + Math.sin(t * 2.3) * 0.15;
+  windowGlow2.intensity = 1.0 + Math.sin(t * 1.7 + 1) * 0.1;
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  const W = window.innerWidth, H = window.innerHeight;
+  camera.aspect = W/H;
+  camera.updateProjectionMatrix();
+  renderer.setSize(W, H);
+});
+</script>
+</body>
+</html>
